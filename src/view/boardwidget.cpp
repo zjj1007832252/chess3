@@ -2,6 +2,7 @@
 #include <QPainter>
 #include <QMouseEvent>
 #include <QFont>
+#include <QEasingCurve>
 
 BoardWidget::BoardWidget(QWidget *parent)
     : QWidget(parent) {
@@ -25,6 +26,38 @@ void BoardWidget::setHighlightedMoves(const std::vector<Move> &moves) {
 
 void BoardWidget::setLastMove(const Move &move) {
     lastMove_ = move;
+
+    // Start a slide animation if the move is valid and the from/to differ
+    if (move.from.row != -1 && move.from != move.to && board_) {
+        animatingMove_ = move;
+        animatingPiece_ = board_->getPiece(move.to.row, move.to.col);
+        isAnimating_ = true;
+        animationProgress_ = 0.0;
+
+        if (!moveAnimation_) {
+            moveAnimation_ = new QVariantAnimation(this);
+            moveAnimation_->setDuration(250);
+            moveAnimation_->setEasingCurve(QEasingCurve::InOutQuad);
+            connect(moveAnimation_, &QVariantAnimation::valueChanged,
+                    this, &BoardWidget::onAnimationValueChanged);
+            connect(moveAnimation_, &QVariantAnimation::finished,
+                    this, &BoardWidget::onAnimationFinished);
+        }
+        moveAnimation_->stop();
+        moveAnimation_->start();
+    }
+
+    update();
+}
+
+void BoardWidget::onAnimationValueChanged(const QVariant &value) {
+    animationProgress_ = value.toReal();
+    update();
+}
+
+void BoardWidget::onAnimationFinished() {
+    isAnimating_ = false;
+    animationProgress_ = 0.0;
     update();
 }
 
@@ -147,48 +180,68 @@ void BoardWidget::drawPieces(QPainter &painter) {
 
     for (int row = 0; row < Board::ROWS; ++row) {
         for (int col = 0; col < Board::COLS; ++col) {
+            // During animation, skip the destination cell — it is drawn separately
+            // at the interpolated position.
+            if (isAnimating_ && row == animatingMove_.to.row && col == animatingMove_.to.col)
+                continue;
+
             Piece piece = board_->getPiece(row, col);
             if (piece.type == PieceType::None) continue;
 
-            QPoint center = boardToPixel({row, col});
-
-            QColor bgColor = (piece.color == Color::Red) ? QColor(255, 220, 220) : QColor(200, 220, 255);
-            painter.setBrush(bgColor);
-            painter.setPen(QPen(Qt::black, 2));
-            painter.drawEllipse(center, PIECE_RADIUS, PIECE_RADIUS);
-
-            QString text;
-            if (piece.color == Color::Red) {
-                switch (piece.type) {
-                    case PieceType::King:    text = "帅"; break;
-                    case PieceType::Advisor: text = "仕"; break;
-                    case PieceType::Elephant:text = "相"; break;
-                    case PieceType::Horse:   text = "马"; break;
-                    case PieceType::Rook:    text = "车"; break;
-                    case PieceType::Cannon:  text = "炮"; break;
-                    case PieceType::Pawn:    text = "兵"; break;
-                    default: break;
-                }
-                painter.setPen(Qt::red);
-            } else {
-                switch (piece.type) {
-                    case PieceType::King:    text = "将"; break;
-                    case PieceType::Advisor: text = "士"; break;
-                    case PieceType::Elephant:text = "象"; break;
-                    case PieceType::Horse:   text = "马"; break;
-                    case PieceType::Rook:    text = "车"; break;
-                    case PieceType::Cannon:  text = "炮"; break;
-                    case PieceType::Pawn:    text = "卒"; break;
-                    default: break;
-                }
-                painter.setPen(Qt::black);
-            }
-
-            painter.drawText(QRect(center.x() - PIECE_RADIUS, center.y() - PIECE_RADIUS,
-                                   PIECE_RADIUS * 2, PIECE_RADIUS * 2),
-                             Qt::AlignCenter, text);
+            drawPieceAt(painter, boardToPixel({row, col}), piece);
         }
     }
+
+    // Draw the piece that is currently sliding
+    if (isAnimating_ && animatingPiece_.type != PieceType::None) {
+        drawMovingPiece(painter);
+    }
+}
+
+void BoardWidget::drawPieceAt(QPainter &painter, const QPoint& center, const Piece& piece) const {
+    QColor bgColor = (piece.color == Color::Red) ? QColor(255, 220, 220) : QColor(200, 220, 255);
+    painter.setBrush(bgColor);
+    painter.setPen(QPen(Qt::black, 2));
+    painter.drawEllipse(center, PIECE_RADIUS, PIECE_RADIUS);
+
+    QString text;
+    if (piece.color == Color::Red) {
+        switch (piece.type) {
+            case PieceType::King:    text = "帅"; break;
+            case PieceType::Advisor: text = "仕"; break;
+            case PieceType::Elephant:text = "相"; break;
+            case PieceType::Horse:   text = "马"; break;
+            case PieceType::Rook:    text = "车"; break;
+            case PieceType::Cannon:  text = "炮"; break;
+            case PieceType::Pawn:    text = "兵"; break;
+            default: break;
+        }
+        painter.setPen(Qt::red);
+    } else {
+        switch (piece.type) {
+            case PieceType::King:    text = "将"; break;
+            case PieceType::Advisor: text = "士"; break;
+            case PieceType::Elephant:text = "象"; break;
+            case PieceType::Horse:   text = "马"; break;
+            case PieceType::Rook:    text = "车"; break;
+            case PieceType::Cannon:  text = "炮"; break;
+            case PieceType::Pawn:    text = "卒"; break;
+            default: break;
+        }
+        painter.setPen(Qt::black);
+    }
+
+    painter.drawText(QRect(center.x() - PIECE_RADIUS, center.y() - PIECE_RADIUS,
+                           PIECE_RADIUS * 2, PIECE_RADIUS * 2),
+                     Qt::AlignCenter, text);
+}
+
+void BoardWidget::drawMovingPiece(QPainter &painter) {
+    QPoint from = boardToPixel(animatingMove_.from);
+    QPoint to = boardToPixel(animatingMove_.to);
+    QPoint interp(qRound(from.x() + (to.x() - from.x()) * animationProgress_),
+                  qRound(from.y() + (to.y() - from.y()) * animationProgress_));
+    drawPieceAt(painter, interp, animatingPiece_);
 }
 
 void BoardWidget::drawSelection(QPainter &painter) {

@@ -2,6 +2,8 @@
 #define GAMECONTROLLER_H
 
 #include <QObject>
+#include <map>
+#include <string>
 #include <vector>
 #include "../model/board.h"
 #include "../model/rules.h"
@@ -17,6 +19,27 @@ enum class GameMode {
 struct MoveRecord {
     Move move;
     Piece capturedPiece;
+};
+
+// Worker that computes an AI move in a background thread.
+// Owns a copy of the board and an AI instance so the computation
+// is fully independent of the GUI thread.
+class AIWorker : public QObject {
+    Q_OBJECT
+public:
+    explicit AIWorker(const Board& board, Color color, Difficulty difficulty,
+                      QObject* parent = nullptr);
+
+public slots:
+    void compute();
+
+signals:
+    void moveComputed(Move move);
+
+private:
+    Board board_;
+    Color color_;
+    Difficulty difficulty_;
 };
 
 class GameController : public QObject {
@@ -41,6 +64,7 @@ signals:
 private slots:
     void onMoveRequested(Move move);
     void onPieceSelected(Position pos);
+    void onAIMoveComputed(Move move);
 
 private:
     void handleAIMove();
@@ -56,6 +80,10 @@ private:
     bool gameOver_ = false;
     bool aiThinking_ = false;   // while true, player input is ignored
     std::vector<MoveRecord> history_;
+
+    // Draw-detection state
+    int halfMoveClock_ = 0;  // half-moves since last capture or pawn advance
+    std::map<std::string, int> positionCounts_;  // board-key → occurrence count
 };
 
 #endif // GAMECONTROLLER_H

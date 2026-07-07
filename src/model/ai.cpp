@@ -16,7 +16,7 @@ int AI::getSearchDepth() const {
     switch (difficulty_) {
         case Difficulty::Easy:   return 2;
         case Difficulty::Medium: return 4;
-        case Difficulty::Hard:   return 5;
+        case Difficulty::Hard:   return 6;
     }
     return 4;
 }

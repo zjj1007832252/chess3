@@ -73,7 +73,11 @@ bool Rules::isInCheck(const Board& board, Color color) const {
 }
 
 bool Rules::isCheckmate(const Board& board, Color color) const {
-    return generateMoves(board, color).empty();
+    return generateMoves(board, color).empty() && isInCheck(board, color);
+}
+
+bool Rules::isStalemate(const Board& board, Color color) const {
+    return generateMoves(board, color).empty() && !isInCheck(board, color);
 }
 
 bool Rules::isKingFacing(const Board& board) const {
@@ -354,6 +358,22 @@ EvaluateContext Rules::buildContext(const Board& board) const {
     ctx.redInCheck    = isInCheck(board, Color::Red);
     ctx.blackInCheck  = isInCheck(board, Color::Black);
     return ctx;
+}
+
+std::string Rules::boardKey(const Board& board) {
+    // Compact position key: one char per cell encoding (type, color).
+    // Enough to detect identical positions for repetition rules.
+    std::string key;
+    key.reserve(Board::ROWS * Board::COLS);
+    for (int r = 0; r < Board::ROWS; ++r) {
+        for (int c = 0; c < Board::COLS; ++c) {
+            const Piece& p = board.getPieceRef(r, c);
+            // Encode as two bytes: color (0/1/2) and type (0..7)
+            key.push_back(static_cast<char>(static_cast<uint8_t>(p.color)));
+            key.push_back(static_cast<char>(static_cast<uint8_t>(p.type)));
+        }
+    }
+    return key;
 }
 
 int Rules::evaluateFast(const Board& board, Color color, const EvaluateContext& ctx) const {

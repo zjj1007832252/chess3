@@ -2,6 +2,7 @@
 #define RULES_H
 
 #include "board.h"
+#include <string>
 #include <vector>
 
 struct Move {
@@ -26,7 +27,12 @@ public:
     bool isValidMove(const Board& board, const Move& move) const;
     bool isInCheck(const Board& board, Color color) const;
     bool isCheckmate(const Board& board, Color color) const;
+    bool isStalemate(const Board& board, Color color) const;
     bool isKingFacing(const Board& board) const;
+
+    // Build a compact string key representing the current board position
+    // (piece types only, no colors) for repetition detection.
+    static std::string boardKey(const Board& board);
 
     // Build cached context once, then evaluate many positions cheaply
     EvaluateContext buildContext(const Board& board) const;

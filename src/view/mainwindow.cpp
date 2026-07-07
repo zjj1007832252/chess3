@@ -202,6 +202,8 @@ void MainWindow::saveGame()
     for (const auto &record : history) {
         stream << record.move.from.row << record.move.from.col;
         stream << record.move.to.row << record.move.to.col;
+        stream << static_cast<qint32>(record.capturedPiece.type);
+        stream << static_cast<qint32>(record.capturedPiece.color);
     }
 }
 
@@ -234,7 +236,9 @@ void MainWindow::loadGame()
 
     for (qint32 i = 0; i < moveCount; ++i) {
         qint32 fromRow, fromCol, toRow, toCol;
+        qint32 capType, capColor;
         stream >> fromRow >> fromCol >> toRow >> toCol;
+        stream >> capType >> capColor;
         Move m;
         m.from.row = fromRow;
         m.from.col = fromCol;
