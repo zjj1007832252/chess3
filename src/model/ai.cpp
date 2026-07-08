@@ -283,8 +283,9 @@ Move AI::findBestMove(const Board& board, Color color) {
             testBoard.setPiece(move.to.row, move.to.col, piece);
             testBoard.setPiece(move.from.row, move.from.col, Piece{});
 
+            // Use bestScore as alpha bound so sibling moves can prune
             int score = alphaBeta(testBoard, rules, depth - 1,
-                                  std::numeric_limits<int>::min(),
+                                  bestScore,
                                   std::numeric_limits<int>::max(),
                                   color, false);
 

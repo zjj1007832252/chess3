@@ -202,7 +202,8 @@ void GameController::onPieceSelected(Position pos) {
     Piece piece = board_.getPiece(pos.row, pos.col);
     if (piece.type == PieceType::None || piece.color != currentTurn_) return;
 
-    // Generate legal moves for just this piece instead of all pieces
+    // Generate all legal moves for the current side, then filter for the
+    // selected piece. generateMoves already filters for check/king-facing.
     std::vector<Move> allMoves = rules_.generateMoves(board_, currentTurn_);
     std::vector<Move> pieceMoves;
     for (const auto &m : allMoves) {

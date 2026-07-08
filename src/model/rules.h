@@ -45,10 +45,6 @@ private:
     // piece encountered is an attacker Rook.
     bool scanLineForRook(const Board& board, Position pos, int dr, int dc, Color attacker) const;
 
-    static constexpr bool isLineAttacker(PieceType t) {
-        return t == PieceType::Rook;
-    }
-
     constexpr bool isOwnPalace(int row, int col, Color color) const {
         if (col < 3 || col > 5) return false;
         if (color == Color::Red) return row >= 7 && row <= 9;
