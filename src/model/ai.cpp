@@ -146,27 +146,36 @@ int AI::getPositionValue(PieceType type, int row, int col, Color color) const {
     }
 }
 
-// ─── Evaluation ──────────────────────────────────────────────────────────────
-
 // ─── Lightweight evaluation ─────────────────────────────────────────────────
 // Piece-square sum: O(number of pieces) — no move-generation, no check tests.
 // Safe to call millions of times inside recursive search.
 
 int AI::evaluateBoard(const Board& board, Color color) const {
     Color opponent = (color == Color::Red) ? Color::Black : Color::Red;
-    if (board.findKing(color).row == -1)    return -100000;
-    if (board.findKing(opponent).row == -1) return 100000;
 
+    // Track king presence in a single pass instead of two findKing calls
+    bool ownKing = false, oppKing = false;
     int score = 0;
+
     for (int r = 0; r < Board::ROWS; ++r) {
         for (int c = 0; c < Board::COLS; ++c) {
-            Piece piece = board.getPiece(r, c);
+            Piece piece = board.getPieceRef(r, c);
             if (piece.type == PieceType::None) continue;
+
+            if (piece.type == PieceType::King) {
+                if (piece.color == color) ownKing = true;
+                else oppKing = true;
+            }
+
             int val = getPieceValue(piece.type)
                     + getPositionValue(piece.type, r, c, piece.color);
             score += (piece.color == color) ? val : -val;
         }
     }
+
+    if (!ownKing)    return -100000;
+    if (!oppKing)    return 100000;
+
     return score;
 }
 
@@ -183,17 +192,17 @@ int AI::alphaBeta(Board& board, Rules& rules, int depth, int alpha, int beta,
 
     // Move ordering: captures first for better pruning
     std::sort(moves.begin(), moves.end(), [&](const Move& a, const Move& b) {
-        Piece capturedA = board.getPiece(a.to.row, a.to.col);
-        Piece capturedB = board.getPiece(b.to.row, b.to.col);
+        Piece capturedA = board.getPieceRef(a.to.row, a.to.col);
+        Piece capturedB = board.getPieceRef(b.to.row, b.to.col);
         int scoreA = (capturedA.type != PieceType::None) ? getPieceValue(capturedA.type) : 0;
         int scoreB = (capturedB.type != PieceType::None) ? getPieceValue(capturedB.type) : 0;
         return scoreA > scoreB;
     });
 
     if (moves.empty()) {
-        if (rules.isInCheck(board, currentColor))
-            return maximizing ? -100000 + (getSearchDepth() - depth) : 100000 - (getSearchDepth() - depth);
-        return maximizing ? -100000 + (getSearchDepth() - depth) : 100000 - (getSearchDepth() - depth);
+        // No legal moves: checkmate or stalemate, both are losses in Chinese chess
+        int distance = getSearchDepth() - depth;
+        return maximizing ? -100000 + distance : 100000 - distance;
     }
 
     if (maximizing) {
@@ -257,6 +266,15 @@ Move AI::findBestMove(const Board& board, Color color) {
     for (int depth = 1; depth <= targetDepth; ++depth) {
         int bestScore = std::numeric_limits<int>::min();
         Move depthBestMove = moves[0];
+
+        // If we have a best move from the previous depth, try it first
+        // to improve alpha-beta pruning (principal variation search)
+        if (depth > 1) {
+            auto it = std::find(moves.begin(), moves.end(), bestMove);
+            if (it != moves.end() && it != moves.begin()) {
+                std::iter_swap(moves.begin(), it);
+            }
+        }
 
         for (const Move& move : moves) {
             Board testBoard = board;

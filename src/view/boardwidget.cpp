@@ -162,6 +162,8 @@ void BoardWidget::drawBoard(QPainter &painter) {
     int riverCenterY = (riverY1 + riverY2) / 2;
 
     QFont font("SimHei", 20, QFont::Bold);
+    font.setStyleHint(QFont::AnyStyle, QFont::PreferMatch);
+    font.setFamilies({"SimHei", "Microsoft YaHei", "WenQuanYi Micro Hei", "Noto Sans CJK SC", "PingFang SC", "Arial Unicode MS"});
     painter.setFont(font);
     painter.setPen(Qt::black);
 
@@ -176,6 +178,8 @@ void BoardWidget::drawPieces(QPainter &painter) {
     if (!board_) return;
 
     QFont font("SimHei", 22, QFont::Bold);
+    font.setStyleHint(QFont::AnyStyle, QFont::PreferMatch);
+    font.setFamilies({"SimHei", "Microsoft YaHei", "WenQuanYi Micro Hei", "Noto Sans CJK SC", "PingFang SC", "Arial Unicode MS"});
     painter.setFont(font);
 
     for (int row = 0; row < Board::ROWS; ++row) {

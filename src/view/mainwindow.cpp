@@ -14,6 +14,12 @@
 #include <QDataStream>
 #include <QFile>
 
+// Save-file format identifier and version
+namespace {
+    constexpr quint32 kSaveMagic = 0x4F434845;  // 'OCHE'
+    constexpr quint32 kSaveVersion = 1;
+}
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
@@ -102,7 +108,12 @@ void MainWindow::setupMenuBar()
     connect(undoAction, &QAction::triggered, this, &MainWindow::undoMove);
 
     QMenu *viewMenu = menuBar()->addMenu(tr("视图"));
-    viewMenu->addAction(tr("最大化"))->setCheckable(false);
+    QAction *toggleMaxAction = viewMenu->addAction(tr("切换全屏"));
+    toggleMaxAction->setShortcut(QKeySequence::FullScreen);
+    connect(toggleMaxAction, &QAction::triggered, this, [this]() {
+        if (isFullScreen()) showNormal();
+        else showFullScreen();
+    });
 
     QMenu *helpMenu = menuBar()->addMenu(tr("帮助"));
     helpMenu->addAction(tr("关于"), this, [this]() {
@@ -193,6 +204,9 @@ void MainWindow::saveGame()
     QDataStream stream(&file);
     stream.setVersion(QDataStream::Qt_6_0);
 
+    // Write magic number and version for forward/backward compatibility
+    stream << kSaveMagic << kSaveVersion;
+
     stream << static_cast<qint32>(controller_->getMode());
     stream << static_cast<qint32>(controller_->getCurrentTurn());
     stream << controller_->isGameOver();
@@ -221,14 +235,46 @@ void MainWindow::loadGame()
     QDataStream stream(&file);
     stream.setVersion(QDataStream::Qt_6_0);
 
-    qint32 mode, turn;
+    // Verify magic number and version
+    quint32 magic, version;
+    stream >> magic >> version;
+    if (magic != kSaveMagic) {
+        QMessageBox::warning(this, tr("错误"), tr("文件格式不正确"));
+        return;
+    }
+    if (version != kSaveVersion) {
+        QMessageBox::warning(this, tr("错误"), tr("不支持的文件版本: %1").arg(version));
+        return;
+    }
+
+    // Read and validate header fields
+    qint32 modeRaw, turnRaw;
     bool gameOver;
-    stream >> mode >> turn >> gameOver;
+    stream >> modeRaw >> turnRaw >> gameOver;
+
+    if (modeRaw < 0 || modeRaw > 1) {
+        QMessageBox::warning(this, tr("错误"), tr("存档数据损坏：无效的游戏模式"));
+        return;
+    }
+    if (turnRaw < 1 || turnRaw > 2) {
+        QMessageBox::warning(this, tr("错误"), tr("存档数据损坏：无效的回合方"));
+        return;
+    }
 
     qint32 moveCount;
     stream >> moveCount;
+    if (moveCount < 0 || moveCount > 10000) {
+        QMessageBox::warning(this, tr("错误"), tr("存档数据损坏：走棋步数异常"));
+        return;
+    }
 
-    controller_->newGame(static_cast<GameMode>(mode));
+    GameMode mode = static_cast<GameMode>(modeRaw);
+
+    // Save current state so we can roll back on failure
+    GameMode savedMode = controller_->getMode();
+    auto savedHistory = controller_->getMoveHistory();
+
+    controller_->newGame(mode);
     moveListWidget_->clear();
 
     // Block moveMade signal to avoid per-move list rebuild (O(n²) → O(1))
@@ -239,6 +285,21 @@ void MainWindow::loadGame()
         qint32 capType, capColor;
         stream >> fromRow >> fromCol >> toRow >> toCol;
         stream >> capType >> capColor;
+
+        // Validate coordinate ranges before attempting the move
+        if (fromRow < 0 || fromRow >= Board::ROWS || fromCol < 0 || fromCol >= Board::COLS ||
+            toRow < 0 || toRow >= Board::ROWS || toCol < 0 || toCol >= Board::COLS) {
+            connect(controller_, &GameController::moveMade, this, &MainWindow::onMoveMade);
+            QMessageBox::warning(this, tr("错误"), tr("加载失败：第 %1 步坐标越界").arg(i + 1));
+            // Roll back to previous state
+            controller_->newGame(savedMode);
+            for (const auto &rec : savedHistory) {
+                controller_->makeMove(rec.move);
+            }
+            updateMoveList();
+            return;
+        }
+
         Move m;
         m.from.row = fromRow;
         m.from.col = fromCol;
@@ -248,6 +309,12 @@ void MainWindow::loadGame()
             // Reconnect signal before returning
             connect(controller_, &GameController::moveMade, this, &MainWindow::onMoveMade);
             QMessageBox::warning(this, tr("错误"), tr("加载失败：第 %1 步走法非法").arg(i + 1));
+            // Roll back to previous state
+            controller_->newGame(savedMode);
+            for (const auto &rec : savedHistory) {
+                controller_->makeMove(rec.move);
+            }
+            updateMoveList();
             return;
         }
     }

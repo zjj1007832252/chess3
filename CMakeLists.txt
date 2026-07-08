@@ -35,4 +35,6 @@ add_executable(test_integration
 )
 
 target_include_directories(test_integration PRIVATE src)
-target_compile_definitions(test_integration PRIVATE UNIT_TEST)
+
+enable_testing()
+add_test(NAME integration_tests COMMAND test_integration)

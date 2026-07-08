@@ -18,50 +18,64 @@ namespace {
 // ─── Rules implementation ───────────────────────────────────────────────────
 
 std::vector<Move> Rules::generateMoves(const Board& board, Color color) const {
+    // Phase 1: generate pseudo-legal moves (no check/king-facing filter)
     std::vector<Move> moves;
     for (int r = 0; r < Board::ROWS; ++r) {
         for (int c = 0; c < Board::COLS; ++c) {
-            Piece piece = board.getPiece(r, c);
+            Piece piece = board.getPieceRef(r, c);
             if (piece.color != color) continue;
 
-            std::vector<Move> pieceMoves;
-            switch (piece.type) {
-                case PieceType::King:    pieceMoves = generateKingMoves(board, r, c, color); break;
-                case PieceType::Advisor: pieceMoves = generateAdvisorMoves(board, r, c, color); break;
-                case PieceType::Elephant:pieceMoves = generateElephantMoves(board, r, c, color); break;
-                case PieceType::Horse:   pieceMoves = generateHorseMoves(board, r, c, color); break;
-                case PieceType::Rook:    pieceMoves = generateRookMoves(board, r, c, color); break;
-                case PieceType::Cannon:  pieceMoves = generateCannonMoves(board, r, c, color); break;
-                case PieceType::Pawn:    pieceMoves = generatePawnMoves(board, r, c, color); break;
-                default: break;
-            }
+            auto pieceMoves = generatePieceMoves(board, r, c);
             moves.insert(moves.end(), pieceMoves.begin(), pieceMoves.end());
         }
     }
 
-    // Filter out moves that leave own king in check or create king-facing
+    // Phase 2: filter using make/unmake on a single mutable copy (avoids N board copies)
+    Board mutableBoard = board;
     std::vector<Move> legalMoves;
     legalMoves.reserve(moves.size());
     for (const Move& move : moves) {
-        Board testBoard = board;
-        Piece piece = testBoard.getPiece(move.from.row, move.from.col);
-        testBoard.setPiece(move.to.row, move.to.col, piece);
-        testBoard.setPiece(move.from.row, move.from.col, Piece{});
+        Piece piece = mutableBoard.getPieceRef(move.from.row, move.from.col);
+        Piece captured = mutableBoard.getPieceRef(move.to.row, move.to.col);
 
-        if (isInCheck(testBoard, color)) continue;
-        if (isKingFacing(testBoard)) continue;
-        legalMoves.push_back(move);
+        // make
+        mutableBoard.setPiece(move.to.row, move.to.col, piece);
+        mutableBoard.setPiece(move.from.row, move.from.col, Piece{});
+
+        bool legal = !isInCheck(mutableBoard, color) && !isKingFacing(mutableBoard);
+
+        // unmake
+        mutableBoard.setPiece(move.from.row, move.from.col, piece);
+        mutableBoard.setPiece(move.to.row, move.to.col, captured);
+
+        if (legal) legalMoves.push_back(move);
     }
     return legalMoves;
 }
 
 bool Rules::isValidMove(const Board& board, const Move& move) const {
+    // Validate coordinates
+    if (!board.isInBoard(move.from.row, move.from.col)) return false;
+    if (!board.isInBoard(move.to.row, move.to.col)) return false;
+
     Piece piece = board.getPiece(move.from.row, move.from.col);
     if (piece.color == Color::None) return false;
     if (piece.color == board.getPiece(move.to.row, move.to.col).color) return false;
 
-    std::vector<Move> legalMoves = generateMoves(board, piece.color);
-    return std::find(legalMoves.begin(), legalMoves.end(), move) != legalMoves.end();
+    // Generate moves for just this piece (avoids generating ALL moves)
+    auto pieceMoves = generatePieceMoves(board, move.from.row, move.from.col);
+    bool found = std::find(pieceMoves.begin(), pieceMoves.end(), move) != pieceMoves.end();
+    if (!found) return false;
+
+    // Verify the move doesn't leave own king in check or create king-facing
+    Board testBoard = board;
+    testBoard.setPiece(move.to.row, move.to.col, piece);
+    testBoard.setPiece(move.from.row, move.from.col, Piece{});
+
+    if (isInCheck(testBoard, piece.color)) return false;
+    if (isKingFacing(testBoard)) return false;
+
+    return true;
 }
 
 bool Rules::isInCheck(const Board& board, Color color) const {
@@ -96,7 +110,23 @@ bool Rules::isKingFacing(const Board& board) const {
     return true;  // same column, no blockers → facing (illegal)
 }
 
-// ─── Piece move generators ──────────────────────────────────────────────────
+// ─── Piece move generation ──────────────────────────────────────────────────
+
+std::vector<Move> Rules::generatePieceMoves(const Board& board, int row, int col) const {
+    Piece piece = board.getPieceRef(row, col);
+    if (piece.type == PieceType::None) return {};
+
+    switch (piece.type) {
+        case PieceType::King:    return generateKingMoves(board, row, col, piece.color);
+        case PieceType::Advisor: return generateAdvisorMoves(board, row, col, piece.color);
+        case PieceType::Elephant:return generateElephantMoves(board, row, col, piece.color);
+        case PieceType::Horse:   return generateHorseMoves(board, row, col, piece.color);
+        case PieceType::Rook:    return generateRookMoves(board, row, col, piece.color);
+        case PieceType::Cannon:  return generateCannonMoves(board, row, col, piece.color);
+        case PieceType::Pawn:    return generatePawnMoves(board, row, col, piece.color);
+        default: return {};
+    }
+}
 
 std::vector<Move> Rules::generateKingMoves(const Board& board, int row, int col, Color color) const {
     std::vector<Move> moves;
@@ -231,27 +261,14 @@ std::vector<Move> Rules::generatePawnMoves(const Board& board, int row, int col,
 
 // ─── Attack detection ────────────────────────────────────────────────────────
 
-bool Rules::scanLine(const Board& board, Position pos, int dr, int dc,
-                     Color attacker, bool (*predicate)(PieceType)) const {
+bool Rules::scanLineForRook(const Board& board, Position pos, int dr, int dc,
+                             Color attacker) const {
     int r = pos.row + dr, c = pos.col + dc;
     while (board.isInBoard(r, c)) {
         Piece p = board.getPieceRef(r, c);
         if (p.type != PieceType::None) {
-            if (p.color == attacker) {
-                if (predicate(p.type)) {
-                    // King vs King: skip past attacker's king and keep scanning
-                    if (p.type == PieceType::King) {
-                        r += dr; c += dc;
-                        continue;
-                    }
-                    return true;
-                }
-            } else if (p.type == PieceType::King) {
-                // Opponent's king facing us: not an attack, skip and keep scanning
-                r += dr; c += dc;
-                continue;
-            }
-            return false;
+            // First piece blocks; if it's an attacker Rook, position is attacked
+            return p.color == attacker && p.type == PieceType::Rook;
         }
         r += dr; c += dc;
     }
@@ -259,9 +276,9 @@ bool Rules::scanLine(const Board& board, Position pos, int dr, int dc,
 }
 
 bool Rules::isPositionAttacked(const Board& board, Position pos, Color attacker) const {
-    // Rook/King: first piece in each direction blocks; attacker must be first piece
+    // Rook: first piece in each direction blocks; attacker must be a Rook
     for (const auto& dir : kLineDirs) {
-        if (scanLine(board, pos, dir[0], dir[1], attacker, isLineAttacker))
+        if (scanLineForRook(board, pos, dir[0], dir[1], attacker))
             return true;
     }
 
@@ -349,72 +366,20 @@ bool Rules::isPositionAttacked(const Board& board, Position pos, Color attacker)
     return false;
 }
 
-// ─── Cached evaluation context ───────────────────────────────────────────────
-
-EvaluateContext Rules::buildContext(const Board& board) const {
-    EvaluateContext ctx;
-    ctx.redMobility   = generateMoves(board, Color::Red).size();
-    ctx.blackMobility = generateMoves(board, Color::Black).size();
-    ctx.redInCheck    = isInCheck(board, Color::Red);
-    ctx.blackInCheck  = isInCheck(board, Color::Black);
-    return ctx;
-}
+// ─── Board key for repetition detection ─────────────────────────────────────
 
 std::string Rules::boardKey(const Board& board) {
-    // Compact position key: one char per cell encoding (type, color).
-    // Enough to detect identical positions for repetition rules.
+    // Compact position key: one byte per cell encoding (type | color<<4).
     std::string key;
     key.reserve(Board::ROWS * Board::COLS);
     for (int r = 0; r < Board::ROWS; ++r) {
         for (int c = 0; c < Board::COLS; ++c) {
             const Piece& p = board.getPieceRef(r, c);
-            // Encode as two bytes: color (0/1/2) and type (0..7)
-            key.push_back(static_cast<char>(static_cast<uint8_t>(p.color)));
-            key.push_back(static_cast<char>(static_cast<uint8_t>(p.type)));
+            char code = static_cast<char>(
+                static_cast<uint8_t>(p.type) |
+                (static_cast<uint8_t>(p.color) << 4));
+            key.push_back(code);
         }
     }
     return key;
-}
-
-int Rules::evaluateFast(const Board& board, Color color, const EvaluateContext& ctx) const {
-    Color opponent = (color == Color::Red) ? Color::Black : Color::Red;
-
-    if (board.findKing(color).row == -1)    return -100000;
-    if (board.findKing(opponent).row == -1) return 100000;
-
-    int score = 0;
-    for (int r = 0; r < Board::ROWS; ++r) {
-        for (int c = 0; c < Board::COLS; ++c) {
-            Piece piece = board.getPiece(r, c);
-            if (piece.type == PieceType::None) continue;
-            // Piece value + position value
-            int val = 0;
-            switch (piece.type) {
-                case PieceType::King:     val = 10000; break;
-                case PieceType::Rook:     val = 1000;  break;
-                case PieceType::Horse:    val = 450;   break;
-                case PieceType::Cannon:   val = 450;   break;
-                case PieceType::Advisor:  val = 200;   break;
-                case PieceType::Elephant: val = 200;   break;
-                case PieceType::Pawn:     val = 100;   break;
-                default:                  val = 0;     break;
-            }
-            score += (piece.color == color) ? val : -val;
-        }
-    }
-
-    // Mobility from cached context
-    score += ((color == Color::Red ? ctx.redMobility : ctx.blackMobility)
-            - (color == Color::Red ? ctx.blackMobility : ctx.redMobility)) * 10;
-
-    // Check bonuses from cached context
-    if (color == Color::Red) {
-        if (ctx.blackInCheck) score += 50;
-        if (ctx.redInCheck)   score -= 50;
-    } else {
-        if (ctx.redInCheck)   score += 50;
-        if (ctx.blackInCheck) score -= 50;
-    }
-
-    return score;
 }

@@ -34,6 +34,14 @@ GameController::GameController(BoardWidget *widget, QObject *parent)
 }
 
 void GameController::newGame(GameMode mode, Difficulty difficulty) {
+    // Cancel any in-flight AI computation: mark it as no longer relevant.
+    // The worker thread will still finish, but onAIMoveComputed will see
+    // aiThinking_ == false and discard the stale result.
+    if (aiThinking_) {
+        aiThinking_ = false;
+        QApplication::restoreOverrideCursor();
+    }
+
     mode_ = mode;
     currentTurn_ = Color::Red;
     gameOver_ = false;
@@ -107,6 +115,12 @@ namespace {
 bool GameController::undoMove() {
     if (history_.empty()) return false;
 
+    // Cancel any in-flight AI computation (see newGame for rationale)
+    if (aiThinking_) {
+        aiThinking_ = false;
+        QApplication::restoreOverrideCursor();
+    }
+
     // In VsAI mode a complete "round" is two moves: human (Red) then AI (Black).
     // We must pop both so the human gets back to their own decision point.
     int undos = (mode_ == GameMode::VsAI && history_.size() >= 2) ? 2 : 1;
@@ -120,7 +134,6 @@ bool GameController::undoMove() {
     // In TwoPlayer mode, revert to the color whose move was just undone.
     currentTurn_ = (mode_ == GameMode::VsAI) ? Color::Red : lastMovedPiece.color;
     gameOver_ = false;
-    aiThinking_ = false;
 
     // Recompute draw-detection state from scratch (simple and correct)
     halfMoveClock_ = 0;
@@ -189,6 +202,7 @@ void GameController::onPieceSelected(Position pos) {
     Piece piece = board_.getPiece(pos.row, pos.col);
     if (piece.type == PieceType::None || piece.color != currentTurn_) return;
 
+    // Generate legal moves for just this piece instead of all pieces
     std::vector<Move> allMoves = rules_.generateMoves(board_, currentTurn_);
     std::vector<Move> pieceMoves;
     for (const auto &m : allMoves) {
@@ -220,6 +234,10 @@ void GameController::handleAIMove() {
 }
 
 void GameController::onAIMoveComputed(Move move) {
+    // If AI was cancelled (new game / undo), discard the stale result.
+    // The override cursor was already restored at cancellation time.
+    if (!aiThinking_) return;
+
     QApplication::restoreOverrideCursor();
     aiThinking_ = false;
 

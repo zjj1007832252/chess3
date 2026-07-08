@@ -13,14 +13,6 @@ struct Move {
     }
 };
 
-// Cached evaluation context to avoid redundant rule computations
-struct EvaluateContext {
-    int redMobility = 0;
-    int blackMobility = 0;
-    bool redInCheck = false;
-    bool blackInCheck = false;
-};
-
 class Rules {
 public:
     std::vector<Move> generateMoves(const Board& board, Color color) const;
@@ -31,14 +23,14 @@ public:
     bool isKingFacing(const Board& board) const;
 
     // Build a compact string key representing the current board position
-    // (piece types only, no colors) for repetition detection.
+    // for repetition detection.
     static std::string boardKey(const Board& board);
 
-    // Build cached context once, then evaluate many positions cheaply
-    EvaluateContext buildContext(const Board& board) const;
-    int evaluateFast(const Board& board, Color color, const EvaluateContext& ctx) const;
-
 private:
+    // Generate pseudo-legal moves for a single piece at (row, col).
+    // Does NOT filter for check or king-facing.
+    std::vector<Move> generatePieceMoves(const Board& board, int row, int col) const;
+
     std::vector<Move> generateKingMoves(const Board& board, int row, int col, Color color) const;
     std::vector<Move> generateAdvisorMoves(const Board& board, int row, int col, Color color) const;
     std::vector<Move> generateElephantMoves(const Board& board, int row, int col, Color color) const;
@@ -49,18 +41,12 @@ private:
 
     bool isPositionAttacked(const Board& board, Position pos, Color attacker) const;
 
-    // Unified line scanner: scans from pos outward in direction (dr,dc).
-    //   For rook/king attack: stops at the first piece; returns true if it's an attacker.
-    //   Special case: when both pieces are kings and unblocked, they "face" each other
-    //   (illegal but not counted as attack here); the scanner skips past and continues.
-    bool scanLine(const Board& board, Position pos, int dr, int dc, Color attacker,
-                  bool (*predicate)(PieceType)) const;
+    // Scan from pos outward in direction (dr,dc). Returns true if the first
+    // piece encountered is an attacker Rook.
+    bool scanLineForRook(const Board& board, Position pos, int dr, int dc, Color attacker) const;
 
     static constexpr bool isLineAttacker(PieceType t) {
-        return t == PieceType::Rook || t == PieceType::King;
-    }
-    static constexpr bool isCannonTarget(PieceType t) {
-        return t == PieceType::Cannon;
+        return t == PieceType::Rook;
     }
 
     constexpr bool isOwnPalace(int row, int col, Color color) const {
